@@ -49,7 +49,8 @@ def page(title, contents, *, footer_note="", metadata=""):
 
 def landing(base_url="https://querystakes.com"):
     url = escape(base_url.rstrip("/"), quote=True)
-    title = "Query Stakes | A prediction game for the whole company"
+    headline = "A prediction game based on data"
+    title = f"Query Stakes | {headline}"
     description = "Make predictions in Slack on launches, sales goals, and sign-ups. Settle them with SQL against data your team maintains."
     image = f"{url}/social-preview.png"
     image_alt = "Query Stakes. Company predictions, backed by SQL."
@@ -72,9 +73,9 @@ def landing(base_url="https://querystakes.com"):
 <meta name="twitter:image" content="{image}">
 <meta name="twitter:image:alt" content="{image_alt}">
 """
-    return page("A Slack prediction game for the whole company", """
+    return page(headline, f"""
 <section class="hero">
-  <div><h1>A prediction game for the whole company</h1>
+  <div><h1>{headline}</h1>
   <p>Make picks in Slack on launches, sales goals, and sign-ups. Settle each question with SQL against datasets your data team maintains.</p>
   <a class="button" href="/install">Add to Slack</a></div>
   <div class="example"><strong>EXAMPLE QUESTION</strong>
