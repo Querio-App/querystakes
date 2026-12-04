@@ -1,5 +1,6 @@
 """Slack interactions for Query Stakes."""
 
+import logging
 import re
 from datetime import datetime, timezone
 from time import time
@@ -189,19 +190,29 @@ def read_question(view, channel, kind, owner, policy):
     return question, errors
 
 
-def create_app(*, token, signing_secret, admins, team_id, store, defer):
+def create_app(*, signing_secret, database, installations, oauth_settings, defer):
     from slack_bolt import App
     from slack_bolt.authorization import AuthorizeResult
+    from slack_bolt.authorization.authorize import CallableAuthorize
     from slack_sdk import WebClient
     from slack_sdk.errors import SlackApiError
 
-    def authorize(context):
-        if context.team_id == team_id:
-            return AuthorizeResult(enterprise_id=context.enterprise_id, team_id=team_id, bot_token=token)
-        return None
+    def authorize(context, team_id):
+        installation = installations.lookup(team_id) if team_id else None
+        if installation is None:
+            return None
+        bot, admin = installation
+        context["query_stakes_admin"] = admin
+        return AuthorizeResult(
+            enterprise_id=bot.enterprise_id, team_id=team_id, bot_token=bot.bot_token,
+            bot_id=bot.bot_id, bot_user_id=bot.bot_user_id, bot_scopes=bot.bot_scopes,
+        )
 
-    app = App(signing_secret=signing_secret, process_before_response=True, authorize=authorize,
-              client=WebClient(timeout=8))
+    app = App(
+        signing_secret=signing_secret, process_before_response=True,
+        authorize=CallableAuthorize(logger=logging.getLogger(__name__), func=authorize),
+        oauth_settings=oauth_settings, client=WebClient(timeout=8),
+    )
 
     def show_result(client, question_id, question):
         result = question.answer_text(question.result)
@@ -216,26 +227,27 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
         except SlackApiError:
             client.chat_postMessage(channel=user, text=text)
 
-    def show_leaderboard(respond):
+    def show_leaderboard(store, respond):
         standings = leaderboard(store.read().questions.values())
         lines = [f"• <@{member}> · {points} pts" for member, points in standings[:20]]
         title = "Query Stakes leaderboard" + (" · top 20" if len(standings) > 20 else "")
         respond(text=f"*{title}*\n" + ("\n".join(lines) or "No points awarded yet."))
 
-    def open_form(client, trigger, channel, settings):
+    def open_form(store, client, trigger, channel, settings):
         policy = store.read().policy
         view = settings_form(policy) if settings else format_picker(channel, policy)
         client.views_open(trigger_id=trigger, view=view)
 
     @app.command(re.compile(r"^/(querystakes|datapicks)$"))
-    def command(ack, command, client, respond):
+    def command(ack, command, client, respond, context):
+        store = database.workspace(context.team_id)
         user, channel = command["user_id"], command["channel_id"]
         subcommand = command["text"].strip().lower()
         if subcommand == "leaderboard":
             ack()
-            defer(show_leaderboard, respond)
+            defer(show_leaderboard, store, respond)
             return
-        if subcommand == "settings" and user not in admins:
+        if subcommand == "settings" and user != context["query_stakes_admin"]:
             ack(text="Only a Query Stakes admin can change scoring settings.")
             return
         if subcommand not in ("", "settings"):
@@ -243,9 +255,9 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
             ack(text=f"Use `{slash_command}` to post a question or `{slash_command} leaderboard` to see scores.")
             return
         ack()
-        defer(open_form, client, command["trigger_id"], channel, subcommand == "settings")
+        defer(open_form, store, client, command["trigger_id"], channel, subcommand == "settings")
 
-    def update_form(client, view, kind):
+    def update_form(store, client, view, kind):
         policy = store.read().policy
         channel = view["private_metadata"]
         if kind == "number" and not policy.numeric_rules:
@@ -255,13 +267,13 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
         client.views_update(view_id=view["id"], hash=view["hash"], view=replacement)
 
     @app.action(re.compile(r"^format_"))
-    def choose_format(ack, body, action, client):
+    def choose_format(ack, body, action, client, context):
         ack()
-        defer(update_form, client, body["view"], action["value"])
+        defer(update_form, database.workspace(context.team_id), client, body["view"], action["value"])
 
     @app.view("settings")
-    def save_settings(ack, body, view):
-        if body["user"]["id"] not in admins:
+    def save_settings(ack, body, view, context):
+        if body["user"]["id"] != context["query_stakes_admin"]:
             ack(response_action="errors", errors={"max_points": "Only an app admin can make changes."})
             return
         maximum = int(read_field(view, "max_points"))
@@ -269,11 +281,11 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
             ack(response_action="errors", errors={"max_points": "Enter at least one point."})
             return
         flags = read_field(view, "rules", "selected_options") or []
-        with store.edit() as state:
+        with database.workspace(context.team_id).edit() as state:
             state.policy = Policy(maximum, tuple(entry["value"] for entry in flags))
         ack()
 
-    def publish_question(client, question_id):
+    def publish_question(store, client, question_id):
         with store.publishing(question_id) as acquired:
             if not acquired:
                 return
@@ -293,7 +305,8 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
                 state.questions[question_id].message_ts = response["ts"]
 
     @app.view("create")
-    def create_question(ack, body, view, client):
+    def create_question(ack, body, view, client, context):
+        store = database.workspace(context.team_id)
         channel, kind = view["private_metadata"].split(":", 1)
         question_id, user = view["id"], body["user"]["id"]
         with store.edit() as state:
@@ -304,9 +317,9 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
                     return
                 state.questions[question_id] = question
         ack()
-        defer(publish_question, client, question_id)
+        defer(publish_question, store, client, question_id)
 
-    def record_choice(client, user, channel, value):
+    def record_choice(store, client, user, channel, value):
         question_id, index = value.split(":", 1)
         with store.edit() as state:
             question = state.questions.get(question_id)
@@ -320,14 +333,14 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
         tell(client, channel, user, reply)
 
     @app.action(re.compile(r"^(pick_[01]|pick_choice)$"))
-    def pick_choice(ack, body, action, client):
+    def pick_choice(ack, body, action, client, context):
         ack()
         selected = action.get("selected_option")
         value = selected["value"] if selected else action.get("value")
         if value:
-            defer(record_choice, client, body["user"]["id"], body["channel"]["id"], value)
+            defer(record_choice, database.workspace(context.team_id), client, body["user"]["id"], body["channel"]["id"], value)
 
-    def answer_form(body, action, client):
+    def answer_form(store, admin, body, action, client):
         question_id, user = action["value"], body["user"]["id"]
         channel = body["channel"]["id"]
         question = store.read().questions.get(question_id)
@@ -336,7 +349,7 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
             return
         settling = action["action_id"] == "settle"
         if settling:
-            if user != question.owner and user not in admins:
+            if user != question.owner and user != admin:
                 tell(client, channel, user, "The author or an app admin can settle this question.")
                 return
             if question.result is not None:
@@ -367,9 +380,9 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
         client.views_open(trigger_id=body["trigger_id"], view=view)
 
     @app.action(re.compile(r"^(pick_number|settle)$"))
-    def open_answer(ack, body, action, client):
+    def open_answer(ack, body, action, client, context):
         ack()
-        defer(answer_form, body, action, client)
+        defer(answer_form, database.workspace(context.team_id), context["query_stakes_admin"], body, action, client)
 
     def publish_result(client, question_id, user, question):
         try:
@@ -378,7 +391,8 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
             tell(client, question.channel, user, "Result recorded. Click Record SQL result again to refresh the card.")
 
     @app.view(re.compile(r"^save_(guess|result)$"))
-    def save_answer(ack, body, view, client):
+    def save_answer(ack, body, view, client, context):
+        store = database.workspace(context.team_id)
         question_id, user = view["private_metadata"], body["user"]["id"]
         settling = view["callback_id"] == "save_result"
         with store.edit() as state:
@@ -391,7 +405,7 @@ def create_app(*, token, signing_secret, admins, team_id, store, defer):
                 else:
                     answer = int(read_field(view, "answer", "selected_option")["value"])
                 if settling:
-                    question.settle(user, user in admins, answer, time())
+                    question.settle(user, user == context["query_stakes_admin"], answer, time())
                 else:
                     question.pick(user, answer, time())
             except ValueError as error:

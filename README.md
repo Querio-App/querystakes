@@ -22,29 +22,30 @@ WHERE run_id = 'monday-ci'
 
 Use `/querystakes leaderboard` to see workspace standings. App admins can use `/querystakes settings` to set the points cap and allowed numeric payout rules. The author or an app admin can settle a question. Numeric questions can award points for the closest guess, any guess within a margin, or exact guesses.
 
-## Deploy to Vercel
+## Install in Slack
 
-Import this repository in Vercel and connect a Neon Postgres database through the Storage tab. The Neon integration adds `DATABASE_URL`. Query Stakes creates its own table on first use. It stores prediction data and the SQL definition, and the question owner executes that SQL in their own warehouse.
+On [querystakes.com](https://querystakes.com), choose **Add to Slack**, select your workspace, and approve access. Invite Query Stakes to your channel, then run `/querystakes`. Use your existing Slack account throughout. If your workspace requires app approval, a Slack admin can approve the installation.
 
-Set these production variables, then deploy. Keep the bot token, signing secret, and database URL in Vercel’s encrypted environment settings.
+The person who installs Query Stakes can manage its scoring rules. The app asks Slack for `commands` and `chat:write` to handle interactions and post predictions. Query data stays in your warehouse. The service stores the SQL definitions, picks, scores, and an encrypted bot token for each workspace.
+
+## Hosting a copy
+
+Operators can deploy this repository to Vercel and attach a Neon Postgres database. These steps are for the operator of the service. People installing from the hosted site use the Slack flow above.
+
+1. In [Slack API Apps](https://api.slack.com/apps), create an app using [`slack-manifest.json`](slack-manifest.json). Replace the sample host in the command URL, interactivity URL, and OAuth redirect URL with the same public HTTPS host.
+2. In Vercel, import the repository and attach a Neon database. Set these production environment variables and deploy. Keep the Slack secret values and token encryption key in Vercel’s secret settings.
+3. Test **Add to Slack** with your own workspace. For other workspaces, enable distribution under **Manage Distribution** in Slack’s app dashboard.
 
 | Variable | Value |
 | --- | --- |
+| `PUBLIC_BASE_URL` | The canonical HTTPS origin for the install flow, such as `https://querystakes.com`. |
 | `DATABASE_URL` | Neon’s pooled Postgres URL. |
-| `SLACK_BOT_TOKEN` | The **Bot User OAuth Token** (`xoxb-…`) from **OAuth & Permissions**. |
-| `SLACK_SIGNING_SECRET` | The **Signing Secret** under **Basic Information → App Credentials**. |
-| `SLACK_TEAM_ID` | The ID of the Slack workspace allowed to use the deployment. |
-| `QUERY_STAKES_ADMINS` | Optional comma-separated Slack member IDs. |
+| `SLACK_CLIENT_ID` | The Slack app’s **Client ID**. |
+| `SLACK_CLIENT_SECRET` | The Slack app’s **Client Secret**. |
+| `SLACK_SIGNING_SECRET` | The Slack app’s **Signing Secret**. |
+| `INSTALLATION_ENCRYPTION_KEY` | A Fernet key generated once for encrypting stored bot tokens. Run `uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'` to generate it. |
 
-### Connect Slack
-
-1. At [Slack API Apps](https://api.slack.com/apps), create an app **From a manifest** using [`slack-manifest.json`](slack-manifest.json). Replace both sample URLs with your deployed `/api/slack` URL.
-2. Install the app in the target workspace, then set the Slack environment variables in Vercel.
-3. Invite **Query Stakes** to a channel and try `/querystakes`.
-
-For an existing Socket Mode installation, update the slash command and Interactivity request URLs, then disable Socket Mode. The backend also accepts the original `/datapicks` command.
-
-Questions, picks, and scores persist in Neon across deployments. The database starts empty for a fresh deployment.
+Query Stakes creates its own tables. Questions, picks, and scores are scoped to the Slack workspace and survive deployments. For an existing Socket Mode app, set both HTTP request URLs and disable Socket Mode. The backend also accepts the original `/datapicks` command.
 
 ## Try the scoring locally
 

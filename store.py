@@ -32,10 +32,9 @@ class Workspace:
         return cls(Policy(policy["max_points"], tuple(policy["numeric_rules"])) if policy else Policy(), questions)
 
 
-class PostgresStore:
-    def __init__(self, dsn, team_id):
+class Database:
+    def __init__(self, dsn):
         self.dsn = dsn
-        self.team_id = team_id
         self.initialized = False
         self.setup_lock = Lock()
 
@@ -57,14 +56,35 @@ class PostgresStore:
                     )
                 """)
                 connection.execute("""
-                    INSERT INTO query_stakes_workspaces (team_id) VALUES (%s)
-                    ON CONFLICT (team_id) DO NOTHING
-                """, (self.team_id,))
+                    CREATE TABLE IF NOT EXISTS query_stakes_installations (
+                        team_id text PRIMARY KEY,
+                        installed_by text NOT NULL,
+                        bot bytea NOT NULL
+                    )
+                """)
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS query_stakes_oauth_states (
+                        digest bytea PRIMARY KEY,
+                        expires_at timestamptz NOT NULL
+                    )
+                """)
             self.initialized = True
 
-    def read(self):
+    def session(self):
         self.initialize()
-        with self.connect() as connection:
+        return self.connect()
+
+    def workspace(self, team_id):
+        return WorkspaceStore(self, team_id)
+
+
+class WorkspaceStore:
+    def __init__(self, database, team_id):
+        self.database = database
+        self.team_id = team_id
+
+    def read(self):
+        with self.database.session() as connection:
             record, = connection.execute(
                 "SELECT state FROM query_stakes_workspaces WHERE team_id = %s",
                 (self.team_id,),
@@ -73,8 +93,7 @@ class PostgresStore:
 
     @contextmanager
     def publishing(self, question_id):
-        self.initialize()
-        with self.connect() as connection:
+        with self.database.session() as connection:
             acquired, = connection.execute(
                 "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
                 (f"{self.team_id}:{question_id}",),
@@ -83,9 +102,8 @@ class PostgresStore:
 
     @contextmanager
     def edit(self):
-        self.initialize()
-        # One database row per pilot workspace. Serialize picks and settlement across invocations.
-        with self.connect() as connection:
+        # Serialize writes within a workspace across function invocations.
+        with self.database.session() as connection:
             record, = connection.execute(
                 "SELECT state FROM query_stakes_workspaces WHERE team_id = %s FOR UPDATE",
                 (self.team_id,),

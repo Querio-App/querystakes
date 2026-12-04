@@ -22,13 +22,17 @@
         "commands",
         "chat:write"
       ]
-    }
+    },
+    "redirect_urls": [
+      "https://YOUR-VERCEL-PROJECT.vercel.app/oauth/slack/callback"
+    ]
   },
   "settings": {
     "interactivity": {
       "is_enabled": true,
       "request_url": "https://YOUR-VERCEL-PROJECT.vercel.app/api/slack"
     },
-    "socket_mode_enabled": false
+    "socket_mode_enabled": false,
+    "org_deploy_enabled": false
   }
 }
