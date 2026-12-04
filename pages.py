@@ -49,7 +49,7 @@ def page(title, contents, *, footer_note="", metadata=""):
 
 def landing(base_url="https://querystakes.com"):
     url = escape(base_url.rstrip("/"), quote=True)
-    headline = "A prediction game based on data"
+    headline = "A prediction game backed by data"
     title = f"Query Stakes | {headline}"
     description = "Make predictions in Slack on launches, sales goals, and sign-ups. Settle them with SQL against data your team maintains."
     image = f"{url}/social-preview.png"
