@@ -71,7 +71,7 @@ def slack_app():
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return landing()
+    return landing(os.getenv("PUBLIC_BASE_URL") or "https://querystakes.com")
 
 
 @app.get("/health")
