@@ -68,6 +68,46 @@ class Database:
                         expires_at timestamptz NOT NULL
                     )
                 """)
+                has_query_lock = connection.execute("""
+                    SELECT 1 FROM pg_trigger
+                    WHERE tgrelid = 'query_stakes_workspaces'::regclass
+                      AND tgname = 'query_stakes_lock_measurement'
+                """).fetchone()
+                if not has_query_lock:
+                    connection.execute("""
+                        CREATE FUNCTION query_stakes_protect_measurement()
+                        RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF EXISTS (
+                                SELECT 1
+                                FROM jsonb_each(COALESCE(OLD.state->'questions', '{}'::jsonb))
+                                    AS saved(question_id, question)
+                                CROSS JOIN LATERAL (
+                                    SELECT NEW.state->'questions'->saved.question_id AS question
+                                ) AS updated
+                                WHERE (
+                                    updated.question IS NOT NULL
+                                    AND (
+                                        saved.question->'source' IS DISTINCT FROM updated.question->'source'
+                                        OR saved.question->'sql' IS DISTINCT FROM updated.question->'sql'
+                                    )
+                                ) OR (
+                                    saved.question->>'message_ts' IS NOT NULL
+                                    AND updated.question->>'message_ts' IS NULL
+                                )
+                            ) THEN
+                                RAISE check_violation USING
+                                    MESSAGE = 'A saved prediction’s SQL and data source are locked.';
+                            END IF;
+                            RETURN NEW;
+                        END;
+                        $$
+                    """)
+                    connection.execute("""
+                        CREATE TRIGGER query_stakes_lock_measurement
+                        BEFORE UPDATE OF state ON query_stakes_workspaces
+                        FOR EACH ROW EXECUTE FUNCTION query_stakes_protect_measurement()
+                    """)
             self.initialized = True
 
     def session(self):

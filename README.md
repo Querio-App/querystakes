@@ -7,7 +7,7 @@ The owner runs the SQL in their own warehouse. Query Stakes needs only Slack cre
 ## Play in Slack
 
 1. Run `/querystakes` and choose yes/no, multiple choice, or numeric.
-2. Write the question, name the data source, and paste the SQL. Use a query that returns one value matching the answer format.
+2. Write the question, name the data source, and paste a query that returns one value matching the answer format. The data source and SQL are visible on the question card and lock when you post.
 3. Set the deadline and points. Teammates can change their picks until the deadline.
 4. After the deadline, run the posted query and select **Record SQL result** on the question card. Enter the returned value to settle the question.
 

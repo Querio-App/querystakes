@@ -18,7 +18,7 @@ def text_block(text):
 
 def query_blocks(question):
     return [
-        text_block(f"SQL source · {question.source}"),
+        text_block(f"Locked SQL · {question.source}"),
         {"type": "rich_text", "elements": [{
             "type": "rich_text_preformatted",
             "elements": [{"type": "text", "text": question.sql}],
@@ -91,7 +91,7 @@ def question_form(channel, kind, policy):
         input_block("source", "Data source", max_length=180,
                     placeholder=plain("Snowflake · PROD_ANALYTICS")),
         input_block("sql", "SQL query", max_length=2000, multiline=True, placeholder=plain(query),
-                    hint="Return one value that matches the answer format. The source and query are visible in the channel."),
+                    hint="Return one value. The data source and SQL are visible in the channel and lock when you post."),
         input_block("deadline", "Picks close", "datetimepicker", initial_date_time=int(time()) + 86400),
         input_block("points", "Points per winner (1–" + str(policy.max_points) + ")", "number_input",
                     is_decimal_allowed=False, min_value="1", max_value=str(policy.max_points), initial_value="1"),
