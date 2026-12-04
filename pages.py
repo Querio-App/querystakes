@@ -44,20 +44,20 @@ def page(title, contents, *, footer_note=""):
 
 
 def landing():
-    return page("A Slack prediction game for data teams", """
+    return page("A Slack prediction game for the whole company", """
 <section class="hero">
-  <div><h1>A prediction game for data teams</h1>
-  <p>Post a question in Slack, share the SQL that will settle it, and see who calls it correctly.</p>
+  <div><h1>A prediction game for the whole company</h1>
+  <p>Make picks in Slack on launches, sales goals, and sign-ups. Settle each question with SQL against datasets your data team maintains.</p>
   <a class="button" href="/install">Add to Slack</a></div>
   <div class="example"><strong>EXAMPLE QUESTION</strong>
-  <p>How many dbt tests will fail in Monday’s CI run?</p>
-  <pre><code>SELECT COUNT(*)
-FROM dbt_test_results
-WHERE run_id = 'monday-ci'
-  AND status = 'fail';</code></pre>
-  <p>Source · Analytics warehouse</p></div>
+  <p>Will we hit 1,000 sign-ups in launch week?</p>
+  <pre><code>SELECT COUNT(*) &gt;= 1000
+FROM product_signups
+WHERE signup_date &gt;= DATE '2027-01-04'
+  AND signup_date &lt; DATE '2027-01-11';</code></pre>
+  <p>Source · Product analytics warehouse</p></div>
 </section>
-""", footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL in its own warehouse.")
+""", footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL directly against the warehouse. No need to share connection details.")
 
 
 def onboarded():
