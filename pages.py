@@ -1,6 +1,7 @@
 """The public install page and post-install instructions."""
 
 from html import escape
+from urllib.parse import urlencode
 
 STYLES = """
 :root { color-scheme: light; font-family: system-ui, sans-serif; color: #14261e; background: #f4f6ee; }
@@ -27,6 +28,8 @@ footer { align-items: start; flex-wrap: wrap; border-top: 1px solid #ccd5ca; mar
 footer p { max-width: 39rem; font-size: .875rem; margin: 0; color: #405548; }
 footer .credit { margin-inline-start: auto; }
 .single { padding: 5rem 0 3rem; max-width: 34rem; }
+#copy-invite { color: #14634c; font: inherit; font-weight: 650; background: transparent;
+               border: 1px solid #85a294; border-radius: .4rem; padding: .45rem .7rem; cursor: pointer; }
 @media (max-width: 45rem) { .hero { grid-template-columns: 1fr; } }
 """
 
@@ -89,11 +92,28 @@ WHERE signup_date &gt;= DATE '2027-01-04'
 """, footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL directly against the warehouse. No need to share connection details.", metadata=metadata)
 
 
-def onboarded():
-    return page("Installed", """
-<section class="single"><h1>You’re set up</h1>
-<p>Invite <strong>Query Stakes</strong> to a Slack channel and run <code>/querystakes</code> to post your first question.</p>
-<a class="button" href="https://app.slack.com/client">Open Slack</a></section>
+def onboarded(app="", team=""):
+    slack_url = "https://slack.com/app_redirect?" + urlencode({"app": app, "team": team}) if app and team else "https://app.slack.com/client"
+    return page("Installed", f"""
+<section class="single"><h1>Add Query Stakes to a channel</h1>
+<p>Open the Slack channel where you want to play and run <code id="invite-command">/invite @Query Stakes</code>.</p>
+<button type="button" id="copy-invite" hidden>Copy invite command</button>
+<p>Then run <code>/querystakes</code> to start a bet or <code>/querystakes open</code> to see open bets.</p>
+<a class="button" href="{escape(slack_url, quote=True)}">Open Query Stakes in Slack</a>
+<script>
+const copy = document.getElementById("copy-invite");
+if (navigator.clipboard) {{
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {{
+        try {{
+            await navigator.clipboard.writeText(document.getElementById("invite-command").textContent);
+            copy.textContent = "Copied";
+        }} catch (error) {{
+            copy.textContent = "Copy the command above";
+        }}
+    }});
+}}
+</script></section>
 """)
 
 
