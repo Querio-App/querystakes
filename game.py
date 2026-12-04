@@ -42,6 +42,17 @@ class Question:
     message_ts: str | None = None
     picks: dict = field(default_factory=dict)
     result: int | Decimal | None = None
+    check_at: int | None = None
+    result_owner: str | None = None
+    reminded_at: int | None = None
+    reminder_attempted_at: int | None = None
+
+    @property
+    def runner(self):
+        return self.result_owner or self.owner
+
+    def can_settle(self, user, is_admin):
+        return is_admin or user in (self.owner, self.runner)
 
     def answer_text(self, answer):
         return format(answer, "f") if self.kind == "number" else self.options[answer]
@@ -54,8 +65,8 @@ class Question:
     def settle(self, user, is_admin, result, now):
         if self.result is not None:
             raise ValueError("This question is already settled.")
-        if user != self.owner and not is_admin:
-            raise ValueError("The author or an app admin can settle this question.")
+        if not self.can_settle(user, is_admin):
+            raise ValueError("The author, assigned result checker, or an app admin can settle this question.")
         if now < self.closes_at:
             raise ValueError("You can settle this question after the deadline.")
         self.result = result

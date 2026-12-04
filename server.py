@@ -5,7 +5,8 @@ import logging
 import os
 from contextvars import ContextVar
 from functools import lru_cache, partial
-from urllib.parse import urlsplit
+from hmac import compare_digest
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import BackgroundTasks, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,6 +18,7 @@ from slack_bolt.response import BoltResponse
 from app import create_app
 from oauth import Installations, OAuthStates
 from pages import landing, onboarded, retry
+from reminders import deliver_reminders
 from store import Database
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -39,10 +41,20 @@ def callback_result(args, path):
     )
 
 
+def installed_path(args):
+    installation = args.installation
+    return "/installed?" + urlencode({"app": installation.app_id, "team": installation.team_id})
+
+
+@lru_cache
+def storage():
+    database = Database(os.environ["DATABASE_URL"])
+    return database, Installations(database, os.environ["INSTALLATION_ENCRYPTION_KEY"])
+
+
 @lru_cache
 def slack_app():
-    database = Database(os.environ["DATABASE_URL"])
-    installations = Installations(database, os.environ["INSTALLATION_ENCRYPTION_KEY"])
+    database, installations = storage()
     oauth_settings = OAuthSettings(
         client_id=os.environ["SLACK_CLIENT_ID"],
         client_secret=os.environ["SLACK_CLIENT_SECRET"],
@@ -56,7 +68,7 @@ def slack_app():
         install_page_rendering_enabled=False,
         redirect_uri_path="/oauth/slack/callback",
         callback_options=CallbackOptions(
-            success=lambda args: callback_result(args, "/installed"),
+            success=lambda args: callback_result(args, installed_path(args)),
             failure=lambda args: callback_result(args, "/install-help"),
         ),
     )
@@ -80,8 +92,8 @@ def health():
 
 
 @app.get("/installed", response_class=HTMLResponse)
-def installed():
-    return onboarded()
+def installed(app: str = "", team: str = ""):
+    return onboarded(app, team)
 
 
 @app.get("/install-help", response_class=HTMLResponse)
@@ -130,6 +142,16 @@ async def run_deferred(jobs):
             await asyncio.to_thread(job)
         except Exception as error:
             logger.error("Deferred Slack action failed (%s)", type(error).__name__)
+
+
+@app.get("/api/cron/results")
+def result_reminders(request: Request):
+    secret = os.getenv("CRON_SECRET")
+    authorization = request.headers.get("authorization", "")
+    if not secret or not compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        return Response(status_code=401)
+    database, installations = storage()
+    return {"sent": deliver_reminders(database, installations)}
 
 
 @app.post("/api/slack")

@@ -2,7 +2,7 @@
 
 import json
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from threading import Lock
 
@@ -12,24 +12,36 @@ from psycopg.types.json import Jsonb
 from game import Policy, Question
 
 
+def question_from_record(data):
+    data = {**data, "options": tuple(data["options"])}
+    if data["kind"] == "number":
+        data["picks"] = {user: Decimal(pick) for user, pick in data["picks"].items()}
+        for key in ("result", "margin"):
+            if data[key] is not None:
+                data[key] = Decimal(data[key])
+    return Question(**data)
+
+
+@dataclass
+class Draft:
+    question: Question
+    helper: str
+
+
 @dataclass
 class Workspace:
     policy: Policy
     questions: dict[str, Question]
+    drafts: dict[str, Draft] = field(default_factory=dict)
 
     @classmethod
     def from_record(cls, record):
-        questions = {}
-        for question_id, data in record.get("questions", {}).items():
-            data["options"] = tuple(data["options"])
-            if data["kind"] == "number":
-                data["picks"] = {user: Decimal(pick) for user, pick in data["picks"].items()}
-                for field in ("result", "margin"):
-                    if data[field] is not None:
-                        data[field] = Decimal(data[field])
-            questions[question_id] = Question(**data)
+        questions = {key: question_from_record(data) for key, data in record.get("questions", {}).items()}
+        drafts = {key: Draft(question_from_record(data["question"]), data["helper"])
+                  for key, data in record.get("drafts", {}).items()}
         policy = record.get("policy")
-        return cls(Policy(policy["max_points"], tuple(policy["numeric_rules"])) if policy else Policy(), questions)
+        return cls(Policy(policy["max_points"], tuple(policy["numeric_rules"])) if policy else Policy(),
+                   questions, drafts)
 
 
 class Database:
@@ -113,6 +125,22 @@ class Database:
     def session(self):
         self.initialize()
         return self.connect()
+
+    def due_reminders(self, now):
+        with self.session() as connection:
+            return connection.execute("""
+                SELECT workspace.team_id, entry.id
+                FROM query_stakes_workspaces workspace
+                JOIN query_stakes_installations installation USING (team_id)
+                CROSS JOIN LATERAL jsonb_each(COALESCE(workspace.state->'questions', '{}'::jsonb)) AS entry(id, question)
+                WHERE entry.question->>'message_ts' IS NOT NULL
+                  AND entry.question->>'result' IS NULL
+                  AND entry.question->>'reminded_at' IS NULL
+                  AND (entry.question->>'check_at')::bigint <= %s
+                  AND COALESCE((entry.question->>'reminder_attempted_at')::bigint, 0) <= %s
+                ORDER BY (entry.question->>'check_at')::bigint, workspace.team_id, entry.id
+                LIMIT 25
+            """, (now, now - 900)).fetchall()
 
     def workspace(self, team_id):
         return WorkspaceStore(self, team_id)

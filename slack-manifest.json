@@ -11,7 +11,7 @@
       {
         "command": "/querystakes",
         "description": "Create a SQL-backed prediction or see the leaderboard",
-        "usage_hint": "[leaderboard]",
+        "usage_hint": "[open | leaderboard | settings | help]",
         "url": "https://YOUR-VERCEL-PROJECT.vercel.app/api/slack"
       }
     ]
