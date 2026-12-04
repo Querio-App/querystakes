@@ -1,14 +1,7 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["slack-bolt>=1.21,<2"]
-# ///
-"""Run the Query Stakes Slack prototype in one workspace over Socket Mode."""
+"""Slack interactions for Query Stakes."""
 
-import logging
-import os
 import re
 from datetime import datetime, timezone
-from threading import Lock
 from time import time
 
 from game import FORMATS, RULES, Policy, Question, leaderboard, parse_number
@@ -196,14 +189,19 @@ def read_question(view, channel, kind, owner, policy):
     return question, errors
 
 
-def create_app(token, admins):
+def create_app(*, token, signing_secret, admins, team_id, store, defer):
     from slack_bolt import App
+    from slack_bolt.authorization import AuthorizeResult
+    from slack_sdk import WebClient
     from slack_sdk.errors import SlackApiError
 
-    app = App(token=token)
-    policy = Policy()
-    questions = {}
-    lock = Lock()  # ponytail: one process and one workspace, in-memory state.
+    def authorize(context):
+        if context.team_id == team_id:
+            return AuthorizeResult(enterprise_id=context.enterprise_id, team_id=team_id, bot_token=token)
+        return None
+
+    app = App(signing_secret=signing_secret, process_before_response=True, authorize=authorize,
+              client=WebClient(timeout=8))
 
     def show_result(client, question_id, question):
         result = question.answer_text(question.result)
@@ -218,42 +216,51 @@ def create_app(token, admins):
         except SlackApiError:
             client.chat_postMessage(channel=user, text=text)
 
+    def show_leaderboard(respond):
+        standings = leaderboard(store.read().questions.values())
+        lines = [f"• <@{member}> · {points} pts" for member, points in standings[:20]]
+        title = "Query Stakes leaderboard" + (" · top 20" if len(standings) > 20 else "")
+        respond(text=f"*{title}*\n" + ("\n".join(lines) or "No points awarded yet."))
+
+    def open_form(client, trigger, channel, settings):
+        policy = store.read().policy
+        view = settings_form(policy) if settings else format_picker(channel, policy)
+        client.views_open(trigger_id=trigger, view=view)
+
     @app.command(re.compile(r"^/(querystakes|datapicks)$"))
-    def command(ack, command, client):
+    def command(ack, command, client, respond):
         user, channel = command["user_id"], command["channel_id"]
         subcommand = command["text"].strip().lower()
         if subcommand == "leaderboard":
-            with lock:
-                standings = leaderboard(questions.values())
-            lines = [f"• <@{member}> · {points} pts" for member, points in standings[:20]]
-            title = "Query Stakes leaderboard" + (" · top 20" if len(standings) > 20 else "")
-            ack(text=f"*{title}*\n" + ("\n".join(lines) or "No points awarded yet."))
+            ack()
+            defer(show_leaderboard, respond)
             return
         if subcommand == "settings" and user not in admins:
             ack(text="Only a Query Stakes admin can change scoring settings.")
             return
         if subcommand not in ("", "settings"):
             slash_command = command["command"]
-            ack(text=f"Use `{slash_command}` to post a question " f"or `{slash_command} leaderboard` to see scores.")
+            ack(text=f"Use `{slash_command}` to post a question or `{slash_command} leaderboard` to see scores.")
             return
         ack()
-        view = settings_form(policy) if subcommand else format_picker(channel, policy)
-        client.views_open(trigger_id=command["trigger_id"], view=view)
+        defer(open_form, client, command["trigger_id"], channel, subcommand == "settings")
+
+    def update_form(client, view, kind):
+        policy = store.read().policy
+        channel = view["private_metadata"]
+        if kind == "number" and not policy.numeric_rules:
+            replacement = format_picker(channel, policy)
+        else:
+            replacement = question_form(channel, kind, policy)
+        client.views_update(view_id=view["id"], hash=view["hash"], view=replacement)
 
     @app.action(re.compile(r"^format_"))
     def choose_format(ack, body, action, client):
         ack()
-        view, kind = body["view"], action["value"]
-        current = policy
-        if kind == "number" and not current.numeric_rules:
-            replacement = format_picker(view["private_metadata"], current)
-        else:
-            replacement = question_form(view["private_metadata"], kind, current)
-        client.views_update(view_id=view["id"], hash=view["hash"], view=replacement)
+        defer(update_form, client, body["view"], action["value"])
 
     @app.view("settings")
     def save_settings(ack, body, view):
-        nonlocal policy
         if body["user"]["id"] not in admins:
             ack(response_action="errors", errors={"max_points": "Only an app admin can make changes."})
             return
@@ -262,63 +269,70 @@ def create_app(token, admins):
             ack(response_action="errors", errors={"max_points": "Enter at least one point."})
             return
         flags = read_field(view, "rules", "selected_options") or []
-        with lock:
-            policy = Policy(maximum, tuple(entry["value"] for entry in flags))
+        with store.edit() as state:
+            state.policy = Policy(maximum, tuple(entry["value"] for entry in flags))
         ack()
+
+    def publish_question(client, question_id):
+        with store.publishing(question_id) as acquired:
+            if not acquired:
+                return
+            question = store.read().questions.get(question_id)
+            if question is None or question.message_ts:
+                return
+            try:
+                response = client.chat_postMessage(channel=question.channel, text=question.title, mrkdwn=False,
+                                                   unfurl_links=False, unfurl_media=False,
+                                                   blocks=card(question_id, question))
+            except SlackApiError:
+                with store.edit() as state:
+                    del state.questions[question_id]
+                tell(client, question.channel, question.owner, "Couldn’t post. Invite Query Stakes to this channel and try again.")
+                return
+            with store.edit() as state:
+                state.questions[question_id].message_ts = response["ts"]
 
     @app.view("create")
     def create_question(ack, body, view, client):
         channel, kind = view["private_metadata"].split(":", 1)
         question_id, user = view["id"], body["user"]["id"]
-        with lock:
-            if question_id in questions:
-                ack()
-                return
-            question, errors = read_question(view, channel, kind, user, policy)
-            if errors:
-                ack(response_action="errors", errors=errors)
-                return
-            questions[question_id] = question
+        with store.edit() as state:
+            if question_id not in state.questions:
+                question, errors = read_question(view, channel, kind, user, state.policy)
+                if errors:
+                    ack(response_action="errors", errors=errors)
+                    return
+                state.questions[question_id] = question
         ack()
-        try:
-            response = client.chat_postMessage(channel=channel, text=question.title, mrkdwn=False,
-                                               unfurl_links=False, unfurl_media=False,
-                                               blocks=card(question_id, question))
-            with lock:
-                question.message_ts = response["ts"]
-        except SlackApiError:
-            with lock:
-                del questions[question_id]
-            tell(client, channel, user, "Couldn’t post. Invite the Query Stakes bot to this channel and try again.")
+        defer(publish_question, client, question_id)
+
+    def record_choice(client, user, channel, value):
+        question_id, index = value.split(":", 1)
+        with store.edit() as state:
+            question = state.questions.get(question_id)
+            try:
+                if question is None:
+                    raise ValueError("This question is no longer available.")
+                question.pick(user, int(index), time())
+                reply = f"Pick saved: {question.options[int(index)]}. You can change it until the deadline."
+            except ValueError as error:
+                reply = str(error)
+        tell(client, channel, user, reply)
 
     @app.action(re.compile(r"^(pick_[01]|pick_choice)$"))
     def pick_choice(ack, body, action, client):
         ack()
         selected = action.get("selected_option")
         value = selected["value"] if selected else action.get("value")
-        if not value:
-            return
-        question_id, index = value.split(":", 1)
-        user = body["user"]["id"]
-        with lock:
-            question = questions.get(question_id)
-            try:
-                if question is None:
-                    raise ValueError("This prototype question is no longer available.")
-                question.pick(user, int(index), time())
-                reply = f"Pick saved: {question.options[int(index)]}. You can change it until the deadline."
-            except ValueError as error:
-                reply = str(error)
-        tell(client, body["channel"]["id"], user, reply)
+        if value:
+            defer(record_choice, client, body["user"]["id"], body["channel"]["id"], value)
 
-    @app.action(re.compile(r"^(pick_number|settle)$"))
-    def open_answer(ack, body, action, client):
-        ack()
+    def answer_form(body, action, client):
         question_id, user = action["value"], body["user"]["id"]
         channel = body["channel"]["id"]
-        question = questions.get(question_id)
+        question = store.read().questions.get(question_id)
         if question is None:
-            tell(client, channel, user, "This prototype question is no longer available.")
+            tell(client, channel, user, "This question is no longer available.")
             return
         settling = action["action_id"] == "settle"
         if settling:
@@ -352,15 +366,26 @@ def create_app(token, admins):
                      [*details, answer], "Record result" if settling else "Save guess")
         client.views_open(trigger_id=body["trigger_id"], view=view)
 
+    @app.action(re.compile(r"^(pick_number|settle)$"))
+    def open_answer(ack, body, action, client):
+        ack()
+        defer(answer_form, body, action, client)
+
+    def publish_result(client, question_id, user, question):
+        try:
+            show_result(client, question_id, question)
+        except SlackApiError:
+            tell(client, question.channel, user, "Result recorded. Click Record SQL result again to refresh the card.")
+
     @app.view(re.compile(r"^save_(guess|result)$"))
     def save_answer(ack, body, view, client):
         question_id, user = view["private_metadata"], body["user"]["id"]
         settling = view["callback_id"] == "save_result"
-        with lock:
-            question = questions.get(question_id)
+        with store.edit() as state:
+            question = state.questions.get(question_id)
             try:
                 if question is None:
-                    raise ValueError("This prototype question is no longer available.")
+                    raise ValueError("This question is no longer available.")
                 if question.kind == "number":
                     answer = parse_number(read_field(view, "answer"))
                 else:
@@ -374,20 +399,8 @@ def create_app(token, admins):
                 return
         ack()
         if settling:
-            try:
-                show_result(client, question_id, question)
-            except SlackApiError:
-                tell(client, question.channel, user, "Result recorded. Click Record SQL result again to refresh the card.")
+            defer(publish_result, client, question_id, user, question)
         else:
-            tell(client, question.channel, user, f"Guess saved: {question.answer_text(answer)}.")
+            defer(tell, client, question.channel, user, f"Guess saved: {question.answer_text(answer)}.")
 
     return app
-
-
-if __name__ == "__main__":
-    from slack_bolt.adapter.socket_mode import SocketModeHandler
-
-    logging.basicConfig(level=logging.INFO)
-    admin_ids = os.environ.get("QUERY_STAKES_ADMINS") or os.environ.get("DATA_PICKS_ADMINS", "")
-    admins = set(admin_ids.replace(",", " ").split())
-    SocketModeHandler(create_app(os.environ["SLACK_BOT_TOKEN"], admins), os.environ["SLACK_APP_TOKEN"]).start()

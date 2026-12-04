@@ -11,7 +11,8 @@
       {
         "command": "/querystakes",
         "description": "Create a SQL-backed prediction or see the leaderboard",
-        "usage_hint": "[leaderboard]"
+        "usage_hint": "[leaderboard]",
+        "url": "https://YOUR-VERCEL-PROJECT.vercel.app/api/slack"
       }
     ]
   },
@@ -25,8 +26,9 @@
   },
   "settings": {
     "interactivity": {
-      "is_enabled": true
+      "is_enabled": true,
+      "request_url": "https://YOUR-VERCEL-PROJECT.vercel.app/api/slack"
     },
-    "socket_mode_enabled": true
+    "socket_mode_enabled": false
   }
 }

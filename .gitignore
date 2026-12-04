@@ -3,3 +3,6 @@
 !.env.example
 .venv/
 __pycache__/
+
+.uv-smoke-cache/
+.vercel/

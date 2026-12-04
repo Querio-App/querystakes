@@ -22,20 +22,29 @@ WHERE run_id = 'monday-ci'
 
 Use `/querystakes leaderboard` to see workspace standings. App admins can use `/querystakes settings` to set the points cap and allowed numeric payout rules. The author or an app admin can settle a question. Numeric questions can award points for the closest guess, any guess within a margin, or exact guesses.
 
-## Run your own Slack app
+## Deploy to Vercel
 
-You’ll need Python 3.10 or newer, [uv](https://docs.astral.sh/uv/), and permission to install an app in your Slack workspace.
+Import this repository in Vercel and connect a Neon Postgres database through the Storage tab. The Neon integration adds `DATABASE_URL`. Query Stakes creates its own table on first use. It stores prediction data and the SQL definition, and the question owner executes that SQL in their own warehouse.
 
-1. At [Slack API Apps](https://api.slack.com/apps), create an app **From a manifest** using [`slack-manifest.json`](slack-manifest.json), then install it in your workspace.
-2. Copy the **Bot User OAuth Token** (`xoxb-…`) from **OAuth & Permissions**. Under **Basic Information → App-Level Tokens**, generate an app token (`xapp-…`) with the `connections:write` scope.
-3. Copy [`.env.example`](.env.example) to `.env` and fill in the two tokens. Optionally set `QUERY_STAKES_ADMINS` to a comma-separated list of Slack member IDs.
-4. Start the bot and invite it to a Slack channel.
+Set these production variables, then deploy. Keep the bot token, signing secret, and database URL in Vercel’s encrypted environment settings.
 
-```sh
-uv run --env-file .env --script app.py
-```
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | Neon’s pooled Postgres URL. |
+| `SLACK_BOT_TOKEN` | The **Bot User OAuth Token** (`xoxb-…`) from **OAuth & Permissions**. |
+| `SLACK_SIGNING_SECRET` | The **Signing Secret** under **Basic Information → App Credentials**. |
+| `SLACK_TEAM_ID` | The ID of the Slack workspace allowed to use the deployment. |
+| `QUERY_STAKES_ADMINS` | Optional comma-separated Slack member IDs. |
 
-The bot connects to Slack over Socket Mode. It stores questions and scores in memory, so restarting the process resets them.
+### Connect Slack
+
+1. At [Slack API Apps](https://api.slack.com/apps), create an app **From a manifest** using [`slack-manifest.json`](slack-manifest.json). Replace both sample URLs with your deployed `/api/slack` URL.
+2. Install the app in the target workspace, then set the Slack environment variables in Vercel.
+3. Invite **Query Stakes** to a channel and try `/querystakes`.
+
+For an existing Socket Mode installation, update the slash command and Interactivity request URLs, then disable Socket Mode. The backend also accepts the original `/datapicks` command.
+
+Questions, picks, and scores persist in Neon across deployments. The database starts empty for a fresh deployment.
 
 ## Try the scoring locally
 

@@ -1,0 +1,13 @@
+[project]
+name = "querystakes"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "fastapi>=0.117,<1",
+    "psycopg[binary]>=3.2,<4",
+    "slack-bolt>=1.21,<2",
+    "vercel>=0.13.3,<0.14",
+]
+
+[tool.vercel]
+entrypoint = "server:app"

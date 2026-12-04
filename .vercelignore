@@ -1,0 +1,4 @@
+.env
+.env.*
+.uv-smoke-cache
+__pycache__
