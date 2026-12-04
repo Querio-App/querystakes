@@ -21,14 +21,16 @@ p { line-height: 1.6; }
 .example p { color: #e6f2e7; margin: .65rem 0 1.15rem; }
 .example strong { color: #a0dbaa; font-size: .8rem; }
 pre { overflow-x: auto; font-size: .85rem; padding: 1rem; background: #0e2018; border-radius: .45rem; }
-footer { align-items: start; border-top: 1px solid #ccd5ca; margin-top: 2rem; padding-top: 1.3rem; }
+footer { align-items: start; flex-wrap: wrap; border-top: 1px solid #ccd5ca; margin-top: 2rem; padding-top: 1.3rem; }
 footer p { max-width: 39rem; font-size: .875rem; margin: 0; color: #405548; }
+footer .credit { margin-inline-start: auto; }
 .single { padding: 5rem 0 3rem; max-width: 34rem; }
 @media (max-width: 45rem) { .hero { grid-template-columns: 1fr; } }
 """
 
 
-def page(title, contents):
+def page(title, contents, *, footer_note=""):
+    note = f"<p>{footer_note}</p>" if footer_note else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -37,6 +39,7 @@ def page(title, contents):
 <header><a class="brand" href="/">Query Stakes</a>
 <a href="https://github.com/Querio-App/querystakes">View source</a></header>
 {contents}
+<footer>{note}<p class="credit">Built and maintained by <a href="https://querio.ai">Querio</a>.</p></footer>
 </main></body></html>"""
 
 
@@ -54,8 +57,7 @@ WHERE run_id = 'monday-ci'
   AND status = 'fail';</code></pre>
   <p>Source · Analytics warehouse</p></div>
 </section>
-<footer><p>Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL in its own warehouse.</p></footer>
-""")
+""", footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL in its own warehouse.")
 
 
 def onboarded():
