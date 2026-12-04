@@ -1,5 +1,7 @@
 """The public install page and post-install instructions."""
 
+from html import escape
+
 STYLES = """
 :root { color-scheme: light; font-family: system-ui, sans-serif; color: #14261e; background: #f4f6ee; }
 * { box-sizing: border-box; }
@@ -29,12 +31,14 @@ footer .credit { margin-inline-start: auto; }
 """
 
 
-def page(title, contents, *, footer_note=""):
+def page(title, contents, *, footer_note="", metadata=""):
     note = f"<p>{footer_note}</p>" if footer_note else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · Query Stakes</title><style>{STYLES}</style></head>
+<title>{title} · Query Stakes</title>
+<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png">
+{metadata}<style>{STYLES}</style></head>
 <body><main>
 <header><a class="brand" href="/">Query Stakes</a>
 <a href="https://github.com/Querio-App/querystakes">View source</a></header>
@@ -43,7 +47,31 @@ def page(title, contents, *, footer_note=""):
 </main></body></html>"""
 
 
-def landing():
+def landing(base_url="https://querystakes.com"):
+    url = escape(base_url.rstrip("/"), quote=True)
+    title = "Query Stakes | A prediction game for the whole company"
+    description = "Make predictions in Slack on launches, sales goals, and sign-ups. Settle them with SQL against data your team maintains."
+    image = f"{url}/social-preview.png"
+    image_alt = "Query Stakes. Company predictions, backed by SQL."
+    metadata = f"""
+<link rel="canonical" href="{url}/">
+<meta name="description" content="{description}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Query Stakes">
+<meta property="og:url" content="{url}/">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{description}">
+<meta property="og:image" content="{image}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{image_alt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{description}">
+<meta name="twitter:image" content="{image}">
+<meta name="twitter:image:alt" content="{image_alt}">
+"""
     return page("A Slack prediction game for the whole company", """
 <section class="hero">
   <div><h1>A prediction game for the whole company</h1>
@@ -57,7 +85,7 @@ WHERE signup_date &gt;= DATE '2027-01-04'
   AND signup_date &lt; DATE '2027-01-11';</code></pre>
   <p>Source · Product analytics warehouse</p></div>
 </section>
-""", footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL directly against the warehouse. No need to share connection details.")
+""", footer_note="Query Stakes stores your workspace’s questions, picks, and scores. Your team runs the SQL directly against the warehouse. No need to share connection details.", metadata=metadata)
 
 
 def onboarded():
